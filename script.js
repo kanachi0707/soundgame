@@ -183,6 +183,8 @@ function createEmptyAnalysis(message = DEFAULT_ANALYSIS_STATUS) {
     bpm: null,
     beatInterval: null,
     beatMarkers: [],
+    rhythmPeaks: [],
+    sections: [],
     waveformBins: [],
     draftChart: {
       metadata: {},
@@ -745,9 +747,12 @@ function buildAudioAnalysis(audioBuffer, trackName) {
   const monoSamples = mixToMono(audioBuffer);
   const waveformBins = extractWaveformBins(monoSamples, 640);
   const onset = buildOnsetEnvelope(monoSamples, audioBuffer.sampleRate);
+  const bandEnvelopes = buildBandEnvelopes(monoSamples, audioBuffer.sampleRate);
   const bpmResult = estimateBpm(onset, audioBuffer.duration);
+  const rhythmPeaks = buildRhythmPeaks(onset, bandEnvelopes);
+  const sections = buildEnergySections(onset, audioBuffer.duration);
   const beatMarkers = buildBeatMarkers(audioBuffer.duration, bpmResult.firstBeat, bpmResult.beatInterval);
-  const draftChart = buildDraftChart(trackName, audioBuffer.duration, bpmResult, beatMarkers);
+  const draftChart = buildDraftChart(trackName, audioBuffer.duration, bpmResult, beatMarkers, rhythmPeaks, sections);
 
   return {
     ready: true,
@@ -757,6 +762,8 @@ function buildAudioAnalysis(audioBuffer, trackName) {
     bpm: bpmResult.bpm,
     beatInterval: bpmResult.beatInterval,
     beatMarkers,
+    rhythmPeaks,
+    sections,
     waveformBins,
     draftChart
   };
@@ -821,6 +828,39 @@ function buildOnsetEnvelope(samples, sampleRate) {
   };
 }
 
+function buildBandEnvelopes(samples, sampleRate) {
+  const lowPass = new Float32Array(samples.length);
+  const highPass = new Float32Array(samples.length);
+  const lowAlpha = getFilterAlpha(180, sampleRate);
+  const highAlpha = getFilterAlpha(1400, sampleRate);
+  let previousLow = 0;
+  let previousHighBase = 0;
+
+  for (let index = 0; index < samples.length; index += 1) {
+    previousLow += lowAlpha * (samples[index] - previousLow);
+    previousHighBase += highAlpha * (samples[index] - previousHighBase);
+    lowPass[index] = previousLow;
+    highPass[index] = samples[index] - previousHighBase;
+  }
+
+  const midBand = new Float32Array(samples.length);
+  for (let index = 0; index < samples.length; index += 1) {
+    midBand[index] = samples[index] - lowPass[index] - highPass[index];
+  }
+
+  return {
+    low: buildOnsetEnvelope(lowPass, sampleRate),
+    mid: buildOnsetEnvelope(midBand, sampleRate),
+    high: buildOnsetEnvelope(highPass, sampleRate)
+  };
+}
+
+function getFilterAlpha(cutoff, sampleRate) {
+  const dt = 1 / sampleRate;
+  const rc = 1 / (2 * Math.PI * cutoff);
+  return dt / (rc + dt);
+}
+
 function smoothEnvelope(values, radius) {
   return values.map((_, index) => {
     let total = 0;
@@ -837,6 +877,89 @@ function smoothEnvelope(values, radius) {
 
     return count === 0 ? 0 : total / count;
   });
+}
+
+function buildRhythmPeaks(onset, bandEnvelopes) {
+  const basePeaks = findEnvelopePeaks(onset, 0.72, 0.07);
+  const lowPeaks = findEnvelopePeaks(bandEnvelopes.low, 0.84, 0.08);
+  const midPeaks = findEnvelopePeaks(bandEnvelopes.mid, 0.9, 0.06);
+  const highPeaks = findEnvelopePeaks(bandEnvelopes.high, 1.0, 0.05);
+  const allPeaks = [];
+
+  for (const peak of basePeaks) {
+    const lowStrength = getPeakStrengthAtTime(lowPeaks, peak.time, 0.08);
+    const midStrength = getPeakStrengthAtTime(midPeaks, peak.time, 0.07);
+    const highStrength = getPeakStrengthAtTime(highPeaks, peak.time, 0.06);
+    const dominantBand = chooseDominantBand(lowStrength, midStrength, highStrength);
+
+    allPeaks.push({
+      time: peak.time,
+      strength: peak.strength,
+      lowStrength,
+      midStrength,
+      highStrength,
+      dominantBand
+    });
+  }
+
+  return allPeaks;
+}
+
+function getPeakStrengthAtTime(peaks, time, tolerance) {
+  let best = 0;
+  for (const peak of peaks) {
+    const difference = Math.abs(peak.time - time);
+    if (difference <= tolerance) {
+      best = Math.max(best, peak.strength * (1 - (difference / tolerance)));
+    }
+  }
+  return best;
+}
+
+function chooseDominantBand(lowStrength, midStrength, highStrength) {
+  if (lowStrength >= midStrength && lowStrength >= highStrength) {
+    return "low";
+  }
+  if (highStrength >= lowStrength && highStrength >= midStrength) {
+    return "high";
+  }
+  return "mid";
+}
+
+function buildEnergySections(onset, duration) {
+  const sectionDuration = 4;
+  const sections = [];
+  const totalSections = Math.max(1, Math.ceil(duration / sectionDuration));
+  const valuesPerSection = Math.max(1, Math.floor(onset.values.length / totalSections));
+  const sectionScores = [];
+
+  for (let sectionIndex = 0; sectionIndex < totalSections; sectionIndex += 1) {
+    const startIndex = sectionIndex * valuesPerSection;
+    const endIndex = Math.min(onset.values.length, startIndex + valuesPerSection);
+    let sum = 0;
+
+    for (let valueIndex = startIndex; valueIndex < endIndex; valueIndex += 1) {
+      sum += onset.values[valueIndex] || 0;
+    }
+
+    const average = endIndex > startIndex ? sum / (endIndex - startIndex) : 0;
+    sectionScores.push(average);
+  }
+
+  const maxScore = Math.max(...sectionScores, 0.00001);
+
+  for (let sectionIndex = 0; sectionIndex < totalSections; sectionIndex += 1) {
+    const normalized = sectionScores[sectionIndex] / maxScore;
+    sections.push({
+      index: sectionIndex,
+      start: Number((sectionIndex * sectionDuration).toFixed(3)),
+      end: Number(Math.min(duration, (sectionIndex + 1) * sectionDuration).toFixed(3)),
+      energy: normalized,
+      label: normalized > 0.72 ? "peak" : normalized > 0.46 ? "drive" : "calm"
+    });
+  }
+
+  return sections;
 }
 
 function estimateBpm(onset, duration) {
@@ -892,7 +1015,7 @@ function estimateBpm(onset, duration) {
   };
 }
 
-function findEnvelopePeaks(onset) {
+function findEnvelopePeaks(onset, thresholdScale = 0.8, minimumPeakDistance = 0.08) {
   const { values, hopSize, sampleRate } = onset;
   if (values.length === 0) {
     return [];
@@ -900,9 +1023,8 @@ function findEnvelopePeaks(onset) {
 
   const average = values.reduce((total, value) => total + value, 0) / values.length;
   const variance = values.reduce((total, value) => total + ((value - average) ** 2), 0) / values.length;
-  const threshold = average + (Math.sqrt(variance) * 0.8);
+  const threshold = average + (Math.sqrt(variance) * thresholdScale);
   const peaks = [];
-  const minimumPeakDistance = 0.08;
 
   for (let index = 1; index < values.length - 1; index += 1) {
     const current = values[index];
@@ -982,7 +1104,7 @@ function buildBeatMarkers(duration, firstBeat, beatInterval) {
   return markers;
 }
 
-function buildDraftChart(trackName, duration, bpmResult, beatMarkers) {
+function buildDraftChart(trackName, duration, bpmResult, beatMarkers, rhythmPeaks, sections) {
   return {
     metadata: {
       trackName,
@@ -991,7 +1113,9 @@ function buildDraftChart(trackName, duration, bpmResult, beatMarkers) {
       beatInterval: Number(bpmResult.beatInterval.toFixed(4)),
       generatedAt: new Date().toISOString(),
       source: "analysis-draft",
-      editable: true
+      editable: true,
+      rhythmPeakCount: rhythmPeaks.length,
+      sectionCount: sections.length
     },
     beatMarkers: beatMarkers.map((time, index) => ({
       id: index,
@@ -1000,6 +1124,13 @@ function buildDraftChart(trackName, duration, bpmResult, beatMarkers) {
       enabled: false,
       kind: "beat-guide"
     })),
+    rhythmPeaks: rhythmPeaks.map((peak, index) => ({
+      id: index,
+      time: Number(peak.time.toFixed(3)),
+      strength: Number(peak.strength.toFixed(5)),
+      band: peak.dominantBand
+    })),
+    sections,
     notes: []
   };
 }
@@ -1011,6 +1142,7 @@ function generateDraftNotes(analysis, density, pattern) {
   const startTime = analysis.beatMarkers[0] || 0;
   const totalSteps = Math.floor((analysis.duration - startTime) / subdivisionInterval);
   const notes = [];
+  let previousLane = 1;
 
   for (let step = 0; step <= totalSteps; step += 1) {
     const time = Number((startTime + (step * subdivisionInterval)).toFixed(3));
@@ -1018,28 +1150,115 @@ function generateDraftNotes(analysis, density, pattern) {
       continue;
     }
 
+    const nearestPeak = findNearestRhythmPeak(analysis.rhythmPeaks, time, Math.min(0.11, subdivisionInterval * 0.9));
+    const section = getSectionAtTime(analysis.sections, time);
+    const shouldPlace = shouldPlaceDraftNote(step, subdivisions, nearestPeak, section);
+    if (!shouldPlace) {
+      continue;
+    }
+
+    const resolvedLane = chooseDraftLane(step, pattern, nearestPeak, previousLane, section);
+    previousLane = resolvedLane;
+
     notes.push({
       time,
-      lane: chooseDraftLane(step, pattern)
+      lane: resolvedLane
     });
   }
 
   return collapseDenseNotes(notes);
 }
 
-function chooseDraftLane(step, pattern) {
+function shouldPlaceDraftNote(step, subdivisions, nearestPeak, section) {
+  const sectionEnergy = section ? section.energy : 0.5;
+  const isStrongBeat = step % subdivisions === 0;
+  const peakStrength = nearestPeak ? nearestPeak.strength : 0;
+  const bandBonus = nearestPeak
+    ? nearestPeak.lowStrength + (nearestPeak.midStrength * 0.75) + (nearestPeak.highStrength * 0.55)
+    : 0;
+  const score = peakStrength + bandBonus;
+  const energyThreshold = sectionEnergy > 0.72 ? 0.0015 : sectionEnergy > 0.45 ? 0.0022 : 0.0031;
+
+  if (isStrongBeat && (score >= energyThreshold * 0.55 || sectionEnergy > 0.5)) {
+    return true;
+  }
+
+  if (subdivisions >= 4) {
+    return score >= energyThreshold * 0.8;
+  }
+
+  if (subdivisions === 2) {
+    return score >= energyThreshold || (sectionEnergy > 0.76 && step % 2 === 1);
+  }
+
+  return score >= energyThreshold * 0.9;
+}
+
+function chooseDraftLane(step, pattern, nearestPeak, previousLane, section) {
+  const bandLane = mapBandToLane(nearestPeak ? nearestPeak.dominantBand : "mid");
+
   if (pattern === "center-heavy") {
     const centerHeavy = [1, 0, 1, 2];
-    return centerHeavy[step % centerHeavy.length];
+    return resolveLane(centerHeavy[step % centerHeavy.length], bandLane, previousLane, section);
   }
 
   if (pattern === "stairs") {
     const stairPattern = [0, 1, 2, 2, 1, 0];
-    return stairPattern[step % stairPattern.length];
+    return resolveLane(stairPattern[step % stairPattern.length], bandLane, previousLane, section);
   }
 
   const snakePattern = [0, 1, 2, 1];
-  return snakePattern[step % snakePattern.length];
+  return resolveLane(snakePattern[step % snakePattern.length], bandLane, previousLane, section);
+}
+
+function mapBandToLane(band) {
+  if (band === "low") {
+    return 1;
+  }
+  if (band === "high") {
+    return 2;
+  }
+  return 0;
+}
+
+function resolveLane(patternLane, bandLane, previousLane, section) {
+  let lane = patternLane;
+
+  if (bandLane === 1) {
+    lane = section && section.label === "peak" ? 1 : patternLane;
+  } else if (bandLane !== patternLane) {
+    lane = (patternLane + bandLane) % 3;
+  }
+
+  if (lane === previousLane) {
+    lane = (lane + 1 + (section && section.label === "calm" ? 1 : 0)) % 3;
+  }
+
+  return lane;
+}
+
+function findNearestRhythmPeak(peaks, time, tolerance) {
+  let bestPeak = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+
+  for (const peak of peaks) {
+    const distance = Math.abs(peak.time - time);
+    if (distance <= tolerance && distance < bestDistance) {
+      bestPeak = peak;
+      bestDistance = distance;
+    }
+  }
+
+  return bestPeak;
+}
+
+function getSectionAtTime(sections, time) {
+  for (const section of sections) {
+    if (time >= section.start && time < section.end) {
+      return section;
+    }
+  }
+  return sections[sections.length - 1] || null;
 }
 
 function collapseDenseNotes(notes) {
