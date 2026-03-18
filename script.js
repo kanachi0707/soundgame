@@ -63,11 +63,16 @@ const dom = {
   resultAccuracy: document.getElementById("resultAccuracy"),
   resultRank: document.getElementById("resultRank"),
   analysisStatus: document.getElementById("analysisStatus"),
+  draftStatus: document.getElementById("draftStatus"),
   bpmValue: document.getElementById("bpmValue"),
   beatIntervalValue: document.getElementById("beatIntervalValue"),
   beatCountValue: document.getElementById("beatCountValue"),
   draftSeedCountValue: document.getElementById("draftSeedCountValue"),
   waveformCanvas: document.getElementById("waveformCanvas"),
+  densitySelect: document.getElementById("densitySelect"),
+  patternSelect: document.getElementById("patternSelect"),
+  generateDraftButton: document.getElementById("generateDraftButton"),
+  restoreChartButton: document.getElementById("restoreChartButton"),
   lanes: Array.from(document.querySelectorAll(".lane")),
   lanePads: Array.from(document.querySelectorAll(".lane-pad"))
 };
@@ -92,7 +97,11 @@ const state = {
   useCustomAudio: false,
   endTriggered: false,
   analysisRequestId: 0,
-  analysis: createEmptyAnalysis()
+  analysis: createEmptyAnalysis(),
+  baseChartNotes: [],
+  baseChartLabel: "notes.json",
+  activeChartLabel: "notes.json",
+  draftGenerated: false
 };
 
 const audioElement = new Audio();
@@ -120,6 +129,8 @@ function bindEvents() {
   });
 
   dom.audioFileInput.addEventListener("change", handleAudioSelection);
+  dom.generateDraftButton.addEventListener("click", handleDraftGeneration);
+  dom.restoreChartButton.addEventListener("click", restoreBundledChart);
   window.addEventListener("resize", scheduleWaveformRender);
 
   document.addEventListener("keydown", (event) => {
@@ -189,13 +200,21 @@ async function loadChart() {
     }
 
     const noteData = await response.json();
-    state.notes = sanitizeNotes(noteData);
+    state.baseChartNotes = sanitizeNotes(noteData);
+    state.notes = clonePlayableNotes(state.baseChartNotes);
     state.chartReady = true;
+    state.baseChartLabel = "notes.json";
+    state.activeChartLabel = "notes.json";
+    updateDraftStatus("The loaded notes.json chart is active.");
     dom.audioStatus.textContent = DEFAULT_STATUS;
   } catch (error) {
     console.warn("notes.json could not be loaded, using fallback notes.", error);
-    state.notes = sanitizeNotes(fallbackNotes);
+    state.baseChartNotes = sanitizeNotes(fallbackNotes);
+    state.notes = clonePlayableNotes(state.baseChartNotes);
     state.chartReady = true;
+    state.baseChartLabel = "fallback chart";
+    state.activeChartLabel = "fallback chart";
+    updateDraftStatus("The built-in fallback chart is active.");
     dom.audioStatus.textContent = "notes.json could not be loaded, so the built-in chart is in use.";
   }
 
@@ -217,6 +236,15 @@ function sanitizeNotes(noteData) {
       judged: false,
       result: ""
     }));
+}
+
+function clonePlayableNotes(noteData) {
+  return noteData.map((note) => ({
+    time: note.time,
+    lane: note.lane,
+    judged: false,
+    result: ""
+  }));
 }
 
 function buildNotes() {
@@ -531,6 +559,57 @@ async function handleAudioSelection(event) {
     await loadBundledAudio();
     updateTrackUI();
   }
+}
+
+function handleDraftGeneration() {
+  if (!state.analysis.ready) {
+    updateDraftStatus("Run audio analysis first, then generate a draft chart.");
+    return;
+  }
+
+  const density = Number(dom.densitySelect.value) || 2;
+  const pattern = dom.patternSelect.value || "snake";
+  const generatedNotes = generateDraftNotes(state.analysis, density, pattern);
+
+  if (generatedNotes.length === 0) {
+    updateDraftStatus("No draft notes could be generated from the current beat markers.");
+    return;
+  }
+
+  state.analysis.draftChart.notes = generatedNotes.map((note, index) => ({
+    id: index,
+    time: note.time,
+    lane: note.lane,
+    source: "generated-draft"
+  }));
+  state.analysis.draftChart.metadata.density = density;
+  state.analysis.draftChart.metadata.pattern = pattern;
+  state.analysis.draftChart.metadata.noteCount = generatedNotes.length;
+  updateAnalysisUI();
+
+  applyPlayableChart(
+    generatedNotes,
+    `Draft ${pattern} ${density}x`,
+    `Draft chart loaded with ${generatedNotes.length} notes. Press START to test it.`
+  );
+  state.draftGenerated = true;
+  window.kanachiDraftChart = cloneDraftChart(state.analysis.draftChart);
+}
+
+function restoreBundledChart() {
+  if (state.baseChartNotes.length === 0) {
+    updateDraftStatus("There is no original chart to restore yet.");
+    return;
+  }
+
+  applyPlayableChart(
+    clonePlayableNotes(state.baseChartNotes),
+    state.baseChartLabel,
+    state.baseChartLabel === "fallback chart"
+      ? "Fallback chart restored."
+      : "notes.json chart restored."
+  );
+  state.draftGenerated = false;
 }
 
 async function loadBundledAudio() {
@@ -920,6 +999,67 @@ function buildDraftChart(trackName, duration, bpmResult, beatMarkers) {
   };
 }
 
+function generateDraftNotes(analysis, density, pattern) {
+  const subdivisions = Math.max(1, density);
+  const beatInterval = analysis.beatInterval || 0.5;
+  const subdivisionInterval = beatInterval / subdivisions;
+  const startTime = analysis.beatMarkers[0] || 0;
+  const totalSteps = Math.floor((analysis.duration - startTime) / subdivisionInterval);
+  const notes = [];
+
+  for (let step = 0; step <= totalSteps; step += 1) {
+    const time = Number((startTime + (step * subdivisionInterval)).toFixed(3));
+    if (time < 0.15 || time > analysis.duration - 0.12) {
+      continue;
+    }
+
+    notes.push({
+      time,
+      lane: chooseDraftLane(step, pattern)
+    });
+  }
+
+  return collapseDenseNotes(notes);
+}
+
+function chooseDraftLane(step, pattern) {
+  if (pattern === "center-heavy") {
+    const centerHeavy = [1, 0, 1, 2];
+    return centerHeavy[step % centerHeavy.length];
+  }
+
+  if (pattern === "stairs") {
+    const stairPattern = [0, 1, 2, 2, 1, 0];
+    return stairPattern[step % stairPattern.length];
+  }
+
+  const snakePattern = [0, 1, 2, 1];
+  return snakePattern[step % snakePattern.length];
+}
+
+function collapseDenseNotes(notes) {
+  const collapsed = [];
+  let previous = null;
+
+  for (const note of notes) {
+    if (previous && Math.abs(note.time - previous.time) < 0.08 && note.lane === previous.lane) {
+      continue;
+    }
+    collapsed.push(note);
+    previous = note;
+  }
+
+  return collapsed;
+}
+
+function applyPlayableChart(noteEntries, label, message) {
+  state.notes = sanitizeNotes(noteEntries);
+  state.activeChartLabel = label;
+  buildNotes();
+  resetSession();
+  updateDraftStatus(message);
+}
+
 function cloneDraftChart(draftChart) {
   return JSON.parse(JSON.stringify(draftChart));
 }
@@ -942,7 +1082,13 @@ function updateAnalysisUI() {
   dom.bpmValue.textContent = analysis.ready && analysis.bpm ? analysis.bpm.toFixed(1) : "--";
   dom.beatIntervalValue.textContent = analysis.ready && analysis.beatInterval ? `${analysis.beatInterval.toFixed(3)}s` : "--";
   dom.beatCountValue.textContent = analysis.ready ? String(analysis.beatMarkers.length) : "--";
-  dom.draftSeedCountValue.textContent = analysis.ready ? String(analysis.draftChart.beatMarkers.length) : "--";
+  dom.draftSeedCountValue.textContent = analysis.ready
+    ? String(analysis.draftChart.notes.length || analysis.draftChart.beatMarkers.length)
+    : "--";
+}
+
+function updateDraftStatus(message) {
+  dom.draftStatus.textContent = message;
 }
 
 function scheduleWaveformRender() {

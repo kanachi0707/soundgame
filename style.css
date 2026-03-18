@@ -355,6 +355,44 @@ h1 {
   height: 220px;
 }
 
+.draft-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.draft-field {
+  display: grid;
+  gap: 10px;
+  color: var(--text-sub);
+  font-size: 0.82rem;
+  letter-spacing: 0.12em;
+}
+
+.draft-field select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-main);
+  font: inherit;
+}
+
+.draft-button-row {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 12px;
+}
+
+.draft-status {
+  margin: 14px 0 0;
+  color: var(--cyan);
+  font-size: 0.9rem;
+}
+
 .analysis-note {
   margin-top: 14px;
 }
@@ -507,13 +545,18 @@ h1 {
   .hero-row,
   .analysis-header,
   .result-header,
-  .button-row {
+  .button-row,
+  .draft-button-row {
     flex-direction: column;
     align-items: stretch;
   }
 
   .secondary-button {
     width: 100%;
+  }
+
+  .draft-controls {
+    grid-template-columns: 1fr;
   }
 
   :root {

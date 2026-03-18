@@ -106,6 +106,29 @@
       <div class="waveform-shell">
         <canvas id="waveformCanvas" class="waveform-canvas" aria-label="Waveform preview"></canvas>
       </div>
+      <div class="draft-controls">
+        <label class="draft-field" for="densitySelect">
+          <span>Density</span>
+          <select id="densitySelect">
+            <option value="1">1x Beat</option>
+            <option value="2" selected>2x Beat</option>
+            <option value="4">4x Beat</option>
+          </select>
+        </label>
+        <label class="draft-field" for="patternSelect">
+          <span>Pattern</span>
+          <select id="patternSelect">
+            <option value="snake" selected>Snake</option>
+            <option value="center-heavy">Center Heavy</option>
+            <option value="stairs">Stairs</option>
+          </select>
+        </label>
+        <div class="draft-button-row">
+          <button class="action-button primary-button" id="generateDraftButton" type="button">GENERATE DRAFT</button>
+          <button class="action-button secondary-button" id="restoreChartButton" type="button">RESTORE CHART</button>
+        </div>
+      </div>
+      <p class="draft-status" id="draftStatus">The loaded notes.json chart is active.</p>
       <p class="analysis-note">
         Beat markers are stored as an editable draft structure so they can later be turned into <code>notes.json</code> instead of forcing a fully automatic chart.
       </p>
@@ -148,7 +171,7 @@
       </div>
     </section>
 
-    <p class="version-note">Ver.0.01 : 2026.03.18 Updated waveform analysis and beat draft</p>
+    <p class="version-note">Ver.0.01 : 2026.03.18 Updated playable draft generation</p>
     <footer class="page-footer">
       <p>kanachi rhythm game</p>
       <p>Created with AI</p>
