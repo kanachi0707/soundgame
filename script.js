@@ -2,6 +2,12 @@ const STORAGE_PREFIX = "kanachi-rhythm-best:";
 const PERFECT_WINDOW = 0.09;
 const GOOD_WINDOW = 0.18;
 const APPROACH_TIME = 1.6;
+const DEMO_TRACK_NAME = "Demo Session";
+const DEFAULT_AUDIO_FILE = "./audio/SUPER%20STAR.mp3";
+const DEFAULT_AUDIO_FILENAME = "SUPER STAR.mp3";
+const DEFAULT_AUDIO_TRACK_NAME = "SUPER STAR";
+const DEFAULT_STATUS = "You can play the demo chart without audio.";
+const HIT_LINE_PERCENT = 84;
 const SCORE_VALUES = {
   Perfect: 1000,
   Good: 600,
@@ -12,8 +18,6 @@ const ACCURACY_VALUES = {
   Good: 0.6,
   Miss: 0
 };
-const DEMO_TRACK_NAME = "Demo Session";
-const HIT_LINE_PERCENT = 84;
 
 const fallbackNotes = [
   { time: 1.2, lane: 0 },
@@ -90,6 +94,7 @@ let demoAudioContext = null;
 document.addEventListener("DOMContentLoaded", async () => {
   bindEvents();
   await loadChart();
+  await loadBundledAudio();
   updateTrackUI();
   resetSession();
 });
@@ -155,12 +160,12 @@ async function loadChart() {
     const noteData = await response.json();
     state.notes = sanitizeNotes(noteData);
     state.chartReady = true;
-    dom.audioStatus.textContent = "音源なしでもデモ譜面でプレイできます。";
+    dom.audioStatus.textContent = DEFAULT_STATUS;
   } catch (error) {
     console.warn("notes.json could not be loaded, using fallback notes.", error);
     state.notes = sanitizeNotes(fallbackNotes);
     state.chartReady = true;
-    dom.audioStatus.textContent = "notes.jsonの読み込みに失敗したため、内蔵譜面を使用中です。";
+    dom.audioStatus.textContent = "notes.json could not be loaded, so the built-in chart is in use.";
   }
 
   state.duration = calculateDuration();
@@ -169,7 +174,7 @@ async function loadChart() {
 
 function sanitizeNotes(noteData) {
   if (!Array.isArray(noteData)) {
-    return fallbackNotes.map((note) => ({ ...note, judged: false }));
+    return fallbackNotes.map((note) => ({ ...note, judged: false, result: "" }));
   }
 
   return noteData
@@ -258,10 +263,7 @@ async function startGame() {
       state.startedAt = performance.now() - (audioElement.currentTime * 1000);
     } catch (error) {
       console.warn("Audio playback failed, falling back to demo mode.", error);
-      state.useCustomAudio = false;
-      dom.audioStatus.textContent = "音源の再生に失敗したため、デモモードで開始しました。";
-      state.trackName = DEMO_TRACK_NAME;
-      updateTrackUI();
+      setDemoSource("Audio playback failed, so demo mode started instead.");
       await scheduleDemoAudio();
       state.startedAt = performance.now();
       dom.gameStateLabel.textContent = "DEMO";
@@ -484,44 +486,102 @@ function getCurrentTime() {
   return (performance.now() - state.startedAt) / 1000;
 }
 
-function handleAudioSelection(event) {
+async function handleAudioSelection(event) {
   const [file] = event.target.files || [];
   if (!file) {
-    state.useCustomAudio = false;
-    state.trackName = DEMO_TRACK_NAME;
-    audioElement.removeAttribute("src");
-    audioElement.load();
+    await loadBundledAudio();
     updateTrackUI();
-    dom.audioStatus.textContent = "音源なしでもデモ譜面でプレイできます。";
     return;
   }
 
-  if (state.audioUrl) {
-    URL.revokeObjectURL(state.audioUrl);
+  const loaded = await loadSelectedAudio(file);
+  if (!loaded) {
+    await loadBundledAudio();
+    updateTrackUI();
+  }
+}
+
+async function loadBundledAudio() {
+  clearObjectAudioUrl();
+  state.useCustomAudio = true;
+  state.audioReady = false;
+  state.trackName = DEFAULT_AUDIO_TRACK_NAME;
+  audioElement.src = DEFAULT_AUDIO_FILE;
+  audioElement.load();
+  updateTrackUI();
+  dom.audioStatus.textContent = `Loading default track: ${DEFAULT_AUDIO_FILENAME}`;
+
+  const loaded = await waitForAudioLoad();
+  if (!loaded) {
+    setDemoSource(DEFAULT_STATUS);
+    return false;
   }
 
+  state.audioReady = true;
+  state.duration = calculateDuration();
+  dom.audioStatus.textContent = `Default track: ${DEFAULT_AUDIO_TRACK_NAME}`;
+  return true;
+}
+
+async function loadSelectedAudio(file) {
+  clearObjectAudioUrl();
   state.audioUrl = URL.createObjectURL(file);
   state.useCustomAudio = true;
   state.audioReady = false;
-  // The chosen filename becomes the track label until richer metadata is added.
   state.trackName = file.name.replace(/\.[^.]+$/, "") || DEMO_TRACK_NAME;
   audioElement.src = state.audioUrl;
   audioElement.load();
   updateTrackUI();
-  dom.audioStatus.textContent = `読み込み中: ${file.name}`;
+  dom.audioStatus.textContent = `Loading: ${file.name}`;
 
-  audioElement.addEventListener("loadedmetadata", () => {
-    state.audioReady = true;
-    state.duration = calculateDuration();
-    dom.audioStatus.textContent = `選択中: ${file.name}`;
-  }, { once: true });
+  const loaded = await waitForAudioLoad();
+  if (!loaded) {
+    clearObjectAudioUrl();
+    return false;
+  }
 
-  audioElement.addEventListener("error", () => {
-    state.useCustomAudio = false;
-    state.trackName = DEMO_TRACK_NAME;
-    updateTrackUI();
-    dom.audioStatus.textContent = "音源の読み込みに失敗したため、デモモードに戻しました。";
-  }, { once: true });
+  state.audioReady = true;
+  state.duration = calculateDuration();
+  dom.audioStatus.textContent = `Selected: ${file.name}`;
+  return true;
+}
+
+function waitForAudioLoad() {
+  return new Promise((resolve) => {
+    const handleLoaded = () => {
+      cleanup();
+      resolve(true);
+    };
+    const handleError = () => {
+      cleanup();
+      resolve(false);
+    };
+    const cleanup = () => {
+      audioElement.removeEventListener("loadedmetadata", handleLoaded);
+      audioElement.removeEventListener("error", handleError);
+    };
+
+    audioElement.addEventListener("loadedmetadata", handleLoaded);
+    audioElement.addEventListener("error", handleError);
+  });
+}
+
+function setDemoSource(message) {
+  clearObjectAudioUrl();
+  state.useCustomAudio = false;
+  state.audioReady = false;
+  state.trackName = DEMO_TRACK_NAME;
+  audioElement.removeAttribute("src");
+  audioElement.load();
+  updateTrackUI();
+  dom.audioStatus.textContent = message;
+}
+
+function clearObjectAudioUrl() {
+  if (state.audioUrl) {
+    URL.revokeObjectURL(state.audioUrl);
+    state.audioUrl = "";
+  }
 }
 
 function loadBestScore(trackName) {

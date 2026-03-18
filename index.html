@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>kanachi-rhythm-game</title>
-  <meta name="description" content="kanachi楽曲を差し替えて遊べる、GitHub Pages向けのシンプルな3レーン音ゲー。">
+  <meta name="description" content="Simple 3-lane rhythm game for GitHub Pages with kanachi tracks.">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -14,16 +14,16 @@
       <div class="hero-row">
         <div>
           <h1 id="trackTitle">Demo Session</h1>
-          <p class="subline" id="audioStatus">音源なしでもデモ譜面でプレイできます。</p>
+          <p class="subline" id="audioStatus">You can play the demo chart without audio.</p>
         </div>
         <div class="state-pill" id="gameStateLabel">READY</div>
       </div>
-      <div class="progress-track" aria-label="進行バー">
+      <div class="progress-track" aria-label="Progress bar">
         <div class="progress-fill" id="progressFill"></div>
       </div>
     </header>
 
-    <section class="stats-grid" aria-label="ゲーム情報">
+    <section class="stats-grid" aria-label="Game stats">
       <article class="stat-card">
         <span class="stat-label">Score</span>
         <strong class="stat-value" id="scoreValue">0</strong>
@@ -44,7 +44,7 @@
 
     <section class="game-panel">
       <div class="judgement-text" id="judgementText" aria-live="polite">Tap START</div>
-      <div class="game-stage" id="gameStage" aria-label="3レーンのリズムゲーム">
+      <div class="game-stage" id="gameStage" aria-label="3-lane rhythm game">
         <div class="lane-grid" aria-hidden="true">
           <div class="lane lane-left" data-lane="0">
             <span class="lane-label">A</span>
@@ -58,7 +58,7 @@
         </div>
         <div class="note-layer" id="noteLayer" aria-hidden="true"></div>
         <div class="hit-line" aria-hidden="true"></div>
-        <div class="lane-pads" aria-label="スマホ操作">
+        <div class="lane-pads" aria-label="Touch controls">
           <button class="lane-pad" type="button" data-lane-input="0">A</button>
           <button class="lane-pad" type="button" data-lane-input="1">S</button>
           <button class="lane-pad" type="button" data-lane-input="2">D</button>
@@ -66,7 +66,7 @@
       </div>
     </section>
 
-    <section class="controls-panel" aria-label="ゲーム操作">
+    <section class="controls-panel" aria-label="Game controls">
       <div class="button-row">
         <button class="action-button primary-button" id="startButton" type="button">START</button>
         <button class="action-button secondary-button" id="retryButton" type="button">RETRY</button>
@@ -114,10 +114,10 @@
       </div>
     </section>
 
-    <p class="version-note">Ver.1.00 : 2026.03.18 Created</p>
+    <p class="version-note">Ver.1.01 : 2026.03.18 Updated footer and default audio</p>
     <footer class="page-footer">
-      <p>ﾂｩ蜀咲函縺ｮ驕難ｼ上∩縺｣縺｡繝ｼ&縺薙∩縺｣縺｡繝ｼ</p>
-      <p>髱槫・蠑擾ｼ修reated with AI</p>
+      <p>kanachi rhythm game</p>
+      <p>Created with AI</p>
       <p>Created by <a href="https://x.com/kanachi0707" target="_blank" rel="noreferrer">@kanachi0707</a></p>
     </footer>
   </main>
