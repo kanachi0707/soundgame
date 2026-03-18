@@ -1,0 +1,82 @@
+# kanachi-rhythm-game
+
+GitHub Pages でそのまま公開できる、HTML / CSS / JavaScript だけで作ったシンプルな3レーン音ゲーです。  
+デフォルトでは `data/notes.json` のサンプル譜面で遊べて、任意の音源ファイルを選ぶと曲名表示と再生対象を差し替えられます。
+
+## 概要
+
+- 3レーン構成のブラウザ音ゲー
+- キーボード `A / S / D` とスマホのタップ操作に対応
+- `Perfect / Good / Miss` 判定、スコア、コンボ、精度、最大コンボを表示
+- 曲終了後にリザルト画面を表示
+- `localStorage` でベストスコアを保存
+- GitHub Pages で相対パスのまま動作
+
+## ファイル構成
+
+```text
+kanachi-rhythm-game/
+  index.html
+  style.css
+  script.js
+  audio/
+  data/
+    notes.json
+  img/
+```
+
+## 遊び方
+
+1. `START` を押してゲーム開始
+2. ノーツが判定ラインに来たら入力
+3. PCは `A / S / D`、スマホは画面下の各レーンをタップ
+4. `RETRY` で同じ設定のまま再挑戦
+
+判定の目安:
+
+- Perfect: 約 `±90ms`
+- Good: 約 `±180ms`
+- Miss: それ以外
+
+## GitHub Pagesでの公開方法
+
+1. GitHub にリポジトリを作成する
+2. このプロジェクト一式をリポジトリ直下へ配置する
+3. `main` ブランチへ push する
+4. GitHub の `Settings > Pages` を開く
+5. `Build and deployment` で `Deploy from a branch` を選ぶ
+6. Branch に `main`、Folder に `/ (root)` を指定して保存
+7. 数分待つと GitHub Pages URL で公開される
+
+## 音源差し替え方法
+
+- 画面の `TRACK FILE` から `mp3` などの音声ファイルを選択します
+- 選択したファイル名が曲名表示に反映されます
+- 音源未設定でもデモ譜面でプレイできます
+- 本番公開時に固定の音源を同梱したい場合は `audio/` に配置し、`script.js` で初期読み込み先を指定してください
+
+## notes.json の書き方
+
+`data/notes.json` は配列形式で、各ノーツに `time` と `lane` を持たせます。
+
+```json
+[
+  { "time": 1.2, "lane": 0 },
+  { "time": 1.8, "lane": 1 },
+  { "time": 2.5, "lane": 2 }
+]
+```
+
+- `time`: ノーツが判定される秒数
+- `lane`: レーン番号
+- `0 = 左`
+- `1 = 中央`
+- `2 = 右`
+
+## 今後の拡張例
+
+- 複数譜面 / 難易度切り替え
+- ジャケット画像表示
+- スコアシェア
+- 演出追加
+- 楽曲ごとのメタデータ管理
