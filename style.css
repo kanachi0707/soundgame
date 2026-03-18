@@ -50,6 +50,7 @@ body::before {
 .stats-grid,
 .game-panel,
 .controls-panel,
+.analysis-panel,
 .result-panel {
   position: relative;
   z-index: 1;
@@ -58,6 +59,7 @@ body::before {
 .hero-panel,
 .game-panel,
 .controls-panel,
+.analysis-panel,
 .result-panel {
   background: var(--panel);
   border: 1px solid var(--panel-border);
@@ -68,6 +70,7 @@ body::before {
 
 .hero-panel,
 .controls-panel,
+.analysis-panel,
 .result-panel {
   padding: 20px;
 }
@@ -310,6 +313,56 @@ h1 {
   margin-top: 18px;
 }
 
+.analysis-panel {
+  margin-top: 18px;
+}
+
+.analysis-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.analysis-status,
+.analysis-note {
+  margin: 0;
+  color: var(--text-sub);
+  font-size: 0.92rem;
+  line-height: 1.6;
+}
+
+.analysis-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.waveform-shell {
+  margin-top: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 24px;
+  overflow: hidden;
+  background:
+    linear-gradient(180deg, rgba(8, 14, 32, 0.92), rgba(4, 10, 22, 0.96)),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.04), transparent);
+}
+
+.waveform-canvas {
+  display: block;
+  width: 100%;
+  height: 220px;
+}
+
+.analysis-note {
+  margin-top: 14px;
+}
+
+.analysis-note code {
+  color: var(--cyan);
+}
+
 .button-row {
   display: flex;
   gap: 12px;
@@ -430,6 +483,7 @@ h1 {
 
 @media (max-width: 860px) {
   .stats-grid,
+  .analysis-grid,
   .result-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -444,12 +498,14 @@ h1 {
   .hero-panel,
   .game-panel,
   .controls-panel,
+  .analysis-panel,
   .result-panel {
     padding: 16px;
     border-radius: 22px;
   }
 
   .hero-row,
+  .analysis-header,
   .result-header,
   .button-row {
     flex-direction: column;

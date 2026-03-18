@@ -7,6 +7,7 @@ const DEFAULT_AUDIO_FILE = "./audio/SUPER%20STAR.mp3";
 const DEFAULT_AUDIO_FILENAME = "SUPER STAR.mp3";
 const DEFAULT_AUDIO_TRACK_NAME = "SUPER STAR";
 const DEFAULT_STATUS = "You can play the demo chart without audio.";
+const DEFAULT_ANALYSIS_STATUS = "Load a track to analyze its waveform and beat grid.";
 const HIT_LINE_PERCENT = 84;
 const SCORE_VALUES = {
   Perfect: 1000,
@@ -61,6 +62,12 @@ const dom = {
   resultMiss: document.getElementById("resultMiss"),
   resultAccuracy: document.getElementById("resultAccuracy"),
   resultRank: document.getElementById("resultRank"),
+  analysisStatus: document.getElementById("analysisStatus"),
+  bpmValue: document.getElementById("bpmValue"),
+  beatIntervalValue: document.getElementById("beatIntervalValue"),
+  beatCountValue: document.getElementById("beatCountValue"),
+  draftSeedCountValue: document.getElementById("draftSeedCountValue"),
+  waveformCanvas: document.getElementById("waveformCanvas"),
   lanes: Array.from(document.querySelectorAll(".lane")),
   lanePads: Array.from(document.querySelectorAll(".lane-pad"))
 };
@@ -83,13 +90,17 @@ const state = {
   audioUrl: "",
   audioReady: false,
   useCustomAudio: false,
-  endTriggered: false
+  endTriggered: false,
+  analysisRequestId: 0,
+  analysis: createEmptyAnalysis()
 };
 
 const audioElement = new Audio();
 audioElement.preload = "auto";
 
 let demoAudioContext = null;
+let analysisAudioContext = null;
+let waveformRenderQueued = false;
 
 document.addEventListener("DOMContentLoaded", async () => {
   bindEvents();
@@ -97,6 +108,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   await loadBundledAudio();
   updateTrackUI();
   resetSession();
+  renderWaveform();
 });
 
 function bindEvents() {
@@ -108,6 +120,7 @@ function bindEvents() {
   });
 
   dom.audioFileInput.addEventListener("change", handleAudioSelection);
+  window.addEventListener("resize", scheduleWaveformRender);
 
   document.addEventListener("keydown", (event) => {
     if (event.repeat) {
@@ -148,6 +161,24 @@ function bindEvents() {
       finalizeGame();
     }
   });
+}
+
+function createEmptyAnalysis(message = DEFAULT_ANALYSIS_STATUS) {
+  return {
+    ready: false,
+    message,
+    trackName: "",
+    duration: 0,
+    bpm: null,
+    beatInterval: null,
+    beatMarkers: [],
+    waveformBins: [],
+    draftChart: {
+      metadata: {},
+      beatMarkers: [],
+      notes: []
+    }
+  };
 }
 
 async function loadChart() {
@@ -263,7 +294,8 @@ async function startGame() {
       state.startedAt = performance.now() - (audioElement.currentTime * 1000);
     } catch (error) {
       console.warn("Audio playback failed, falling back to demo mode.", error);
-      setDemoSource("Audio playback failed, so demo mode started instead.");
+      state.useCustomAudio = false;
+      dom.audioStatus.textContent = "Audio playback failed, so demo mode started instead.";
       await scheduleDemoAudio();
       state.startedAt = performance.now();
       dom.gameStateLabel.textContent = "DEMO";
@@ -511,7 +543,15 @@ async function loadBundledAudio() {
   updateTrackUI();
   dom.audioStatus.textContent = `Loading default track: ${DEFAULT_AUDIO_FILENAME}`;
 
+  const requestId = ++state.analysisRequestId;
+  const analysisPromise = analyzeAudioSource(
+    () => fetchArrayBuffer(DEFAULT_AUDIO_FILE),
+    DEFAULT_AUDIO_TRACK_NAME,
+    requestId
+  );
   const loaded = await waitForAudioLoad();
+  const analysisReady = await analysisPromise;
+
   if (!loaded) {
     setDemoSource(DEFAULT_STATUS);
     return false;
@@ -520,6 +560,11 @@ async function loadBundledAudio() {
   state.audioReady = true;
   state.duration = calculateDuration();
   dom.audioStatus.textContent = `Default track: ${DEFAULT_AUDIO_TRACK_NAME}`;
+
+  if (!analysisReady && requestId === state.analysisRequestId) {
+    setAnalysisUnavailable(`Waveform analysis is unavailable for ${DEFAULT_AUDIO_TRACK_NAME}.`);
+  }
+
   return true;
 }
 
@@ -534,7 +579,15 @@ async function loadSelectedAudio(file) {
   updateTrackUI();
   dom.audioStatus.textContent = `Loading: ${file.name}`;
 
+  const requestId = ++state.analysisRequestId;
+  const analysisPromise = analyzeAudioSource(
+    () => file.arrayBuffer(),
+    state.trackName,
+    requestId
+  );
   const loaded = await waitForAudioLoad();
+  const analysisReady = await analysisPromise;
+
   if (!loaded) {
     clearObjectAudioUrl();
     return false;
@@ -543,7 +596,424 @@ async function loadSelectedAudio(file) {
   state.audioReady = true;
   state.duration = calculateDuration();
   dom.audioStatus.textContent = `Selected: ${file.name}`;
+
+  if (!analysisReady && requestId === state.analysisRequestId) {
+    setAnalysisUnavailable(`Waveform analysis is unavailable for ${file.name}.`);
+  }
+
   return true;
+}
+
+async function analyzeAudioSource(sourceLoader, trackName, requestId) {
+  if (requestId === state.analysisRequestId) {
+    setAnalysisPending(`Analyzing ${trackName} with decodeAudioData...`);
+  }
+
+  try {
+    const arrayBuffer = await sourceLoader();
+    if (requestId !== state.analysisRequestId) {
+      return false;
+    }
+
+    const audioBuffer = await decodeAudioBuffer(arrayBuffer);
+    if (requestId !== state.analysisRequestId) {
+      return false;
+    }
+
+    const analysis = buildAudioAnalysis(audioBuffer, trackName);
+    if (requestId !== state.analysisRequestId) {
+      return false;
+    }
+
+    state.analysis = analysis;
+    updateAnalysisUI();
+    scheduleWaveformRender();
+    window.kanachiDraftChart = cloneDraftChart(analysis.draftChart);
+    return true;
+  } catch (error) {
+    console.warn("Audio analysis failed.", error);
+    if (requestId === state.analysisRequestId) {
+      setAnalysisUnavailable(`Waveform analysis is unavailable for ${trackName}.`);
+    }
+    return false;
+  }
+}
+
+async function decodeAudioBuffer(arrayBuffer) {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) {
+    throw new Error("Web Audio API is unavailable in this browser.");
+  }
+
+  analysisAudioContext = analysisAudioContext || new AudioContextClass();
+  return analysisAudioContext.decodeAudioData(arrayBuffer.slice(0));
+}
+
+async function fetchArrayBuffer(url) {
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) {
+    throw new Error(`Failed to fetch audio: ${response.status}`);
+  }
+  return response.arrayBuffer();
+}
+
+function buildAudioAnalysis(audioBuffer, trackName) {
+  const monoSamples = mixToMono(audioBuffer);
+  const waveformBins = extractWaveformBins(monoSamples, 640);
+  const onset = buildOnsetEnvelope(monoSamples, audioBuffer.sampleRate);
+  const bpmResult = estimateBpm(onset, audioBuffer.duration);
+  const beatMarkers = buildBeatMarkers(audioBuffer.duration, bpmResult.firstBeat, bpmResult.beatInterval);
+  const draftChart = buildDraftChart(trackName, audioBuffer.duration, bpmResult, beatMarkers);
+
+  return {
+    ready: true,
+    message: `Waveform and beat draft ready for ${trackName}.`,
+    trackName,
+    duration: audioBuffer.duration,
+    bpm: bpmResult.bpm,
+    beatInterval: bpmResult.beatInterval,
+    beatMarkers,
+    waveformBins,
+    draftChart
+  };
+}
+
+function mixToMono(audioBuffer) {
+  const { length, numberOfChannels } = audioBuffer;
+  const mono = new Float32Array(length);
+
+  for (let channelIndex = 0; channelIndex < numberOfChannels; channelIndex += 1) {
+    const channelData = audioBuffer.getChannelData(channelIndex);
+    for (let sampleIndex = 0; sampleIndex < length; sampleIndex += 1) {
+      mono[sampleIndex] += channelData[sampleIndex] / numberOfChannels;
+    }
+  }
+
+  return mono;
+}
+
+function extractWaveformBins(samples, targetBins) {
+  const binCount = Math.max(64, Math.min(targetBins, samples.length));
+  const samplesPerBin = Math.max(1, Math.floor(samples.length / binCount));
+  const bins = [];
+
+  for (let binIndex = 0; binIndex < binCount; binIndex += 1) {
+    const start = binIndex * samplesPerBin;
+    const end = Math.min(samples.length, start + samplesPerBin);
+    let peak = 0;
+
+    for (let sampleIndex = start; sampleIndex < end; sampleIndex += 1) {
+      peak = Math.max(peak, Math.abs(samples[sampleIndex]));
+    }
+
+    bins.push(peak);
+  }
+
+  return bins;
+}
+
+function buildOnsetEnvelope(samples, sampleRate) {
+  const windowSize = 1024;
+  const hopSize = 512;
+  const envelope = [];
+  let previousEnergy = 0;
+
+  for (let start = 0; start + windowSize < samples.length; start += hopSize) {
+    let energy = 0;
+    for (let sampleIndex = start; sampleIndex < start + windowSize; sampleIndex += 1) {
+      const value = samples[sampleIndex];
+      energy += value * value;
+    }
+
+    energy /= windowSize;
+    envelope.push(Math.max(0, energy - previousEnergy));
+    previousEnergy = energy;
+  }
+
+  return {
+    values: smoothEnvelope(envelope, 4),
+    hopSize,
+    sampleRate
+  };
+}
+
+function smoothEnvelope(values, radius) {
+  return values.map((_, index) => {
+    let total = 0;
+    let count = 0;
+
+    for (let offset = -radius; offset <= radius; offset += 1) {
+      const cursor = index + offset;
+      if (cursor < 0 || cursor >= values.length) {
+        continue;
+      }
+      total += values[cursor];
+      count += 1;
+    }
+
+    return count === 0 ? 0 : total / count;
+  });
+}
+
+function estimateBpm(onset, duration) {
+  const peaks = findEnvelopePeaks(onset);
+  if (peaks.length < 2) {
+    return {
+      bpm: 120,
+      beatInterval: 0.5,
+      firstBeat: 0
+    };
+  }
+
+  const histogram = new Map();
+
+  for (let index = 0; index < peaks.length; index += 1) {
+    for (let offset = 1; offset <= 8 && index + offset < peaks.length; offset += 1) {
+      const interval = peaks[index + offset].time - peaks[index].time;
+      if (interval < 0.25 || interval > 2) {
+        continue;
+      }
+
+      let bpm = 60 / interval;
+      while (bpm < 80) {
+        bpm *= 2;
+      }
+      while (bpm > 180) {
+        bpm /= 2;
+      }
+
+      const rounded = Math.round(bpm);
+      const weight = peaks[index].strength + peaks[index + offset].strength;
+      histogram.set(rounded, (histogram.get(rounded) || 0) + weight);
+    }
+  }
+
+  let bestBpm = 120;
+  let bestScore = -Infinity;
+
+  for (const [bpm, score] of histogram.entries()) {
+    if (score > bestScore) {
+      bestBpm = bpm;
+      bestScore = score;
+    }
+  }
+
+  const beatInterval = 60 / bestBpm;
+  const firstBeat = chooseBeatAnchor(peaks, beatInterval, duration);
+
+  return {
+    bpm: bestBpm,
+    beatInterval,
+    firstBeat
+  };
+}
+
+function findEnvelopePeaks(onset) {
+  const { values, hopSize, sampleRate } = onset;
+  if (values.length === 0) {
+    return [];
+  }
+
+  const average = values.reduce((total, value) => total + value, 0) / values.length;
+  const variance = values.reduce((total, value) => total + ((value - average) ** 2), 0) / values.length;
+  const threshold = average + (Math.sqrt(variance) * 0.8);
+  const peaks = [];
+  const minimumPeakDistance = 0.08;
+
+  for (let index = 1; index < values.length - 1; index += 1) {
+    const current = values[index];
+    if (current < threshold || current < values[index - 1] || current < values[index + 1]) {
+      continue;
+    }
+
+    const time = (index * hopSize) / sampleRate;
+    const previousPeak = peaks[peaks.length - 1];
+    if (previousPeak && (time - previousPeak.time) < minimumPeakDistance) {
+      if (current > previousPeak.strength) {
+        peaks[peaks.length - 1] = { time, strength: current };
+      }
+      continue;
+    }
+
+    peaks.push({ time, strength: current });
+  }
+
+  return peaks;
+}
+
+function chooseBeatAnchor(peaks, beatInterval, duration) {
+  if (peaks.length === 0) {
+    return 0;
+  }
+
+  const tolerance = Math.min(0.12, beatInterval * 0.2);
+  const candidateCount = Math.min(12, peaks.length);
+  let bestAnchor = peaks[0].time % beatInterval;
+  let bestScore = -Infinity;
+
+  for (let index = 0; index < candidateCount; index += 1) {
+    const anchor = peaks[index].time % beatInterval;
+    let score = 0;
+
+    for (const peak of peaks) {
+      const nearestBeatIndex = Math.round((peak.time - anchor) / beatInterval);
+      const beatTime = anchor + (nearestBeatIndex * beatInterval);
+      if (beatTime < -tolerance || beatTime > duration + tolerance) {
+        continue;
+      }
+
+      const diff = Math.abs(peak.time - beatTime);
+      if (diff <= tolerance) {
+        score += peak.strength * (1 - (diff / tolerance));
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestAnchor = anchor;
+    }
+  }
+
+  return Math.max(0, bestAnchor);
+}
+
+function buildBeatMarkers(duration, firstBeat, beatInterval) {
+  const markers = [];
+  if (!Number.isFinite(beatInterval) || beatInterval <= 0) {
+    return markers;
+  }
+
+  let start = firstBeat;
+  while (start - beatInterval >= 0) {
+    start -= beatInterval;
+  }
+
+  for (let time = start; time <= duration; time += beatInterval) {
+    if (time < 0) {
+      continue;
+    }
+    markers.push(Number(time.toFixed(3)));
+  }
+
+  return markers;
+}
+
+function buildDraftChart(trackName, duration, bpmResult, beatMarkers) {
+  return {
+    metadata: {
+      trackName,
+      duration: Number(duration.toFixed(3)),
+      bpm: Number(bpmResult.bpm.toFixed(2)),
+      beatInterval: Number(bpmResult.beatInterval.toFixed(4)),
+      generatedAt: new Date().toISOString(),
+      source: "analysis-draft",
+      editable: true
+    },
+    beatMarkers: beatMarkers.map((time, index) => ({
+      id: index,
+      time,
+      lane: index % 3,
+      enabled: false,
+      kind: "beat-guide"
+    })),
+    notes: []
+  };
+}
+
+function cloneDraftChart(draftChart) {
+  return JSON.parse(JSON.stringify(draftChart));
+}
+
+function setAnalysisPending(message) {
+  state.analysis = createEmptyAnalysis(message);
+  updateAnalysisUI();
+  scheduleWaveformRender();
+}
+
+function setAnalysisUnavailable(message) {
+  state.analysis = createEmptyAnalysis(message);
+  updateAnalysisUI();
+  scheduleWaveformRender();
+}
+
+function updateAnalysisUI() {
+  const analysis = state.analysis;
+  dom.analysisStatus.textContent = analysis.message;
+  dom.bpmValue.textContent = analysis.ready && analysis.bpm ? analysis.bpm.toFixed(1) : "--";
+  dom.beatIntervalValue.textContent = analysis.ready && analysis.beatInterval ? `${analysis.beatInterval.toFixed(3)}s` : "--";
+  dom.beatCountValue.textContent = analysis.ready ? String(analysis.beatMarkers.length) : "--";
+  dom.draftSeedCountValue.textContent = analysis.ready ? String(analysis.draftChart.beatMarkers.length) : "--";
+}
+
+function scheduleWaveformRender() {
+  if (waveformRenderQueued) {
+    return;
+  }
+
+  waveformRenderQueued = true;
+  requestAnimationFrame(() => {
+    waveformRenderQueued = false;
+    renderWaveform();
+  });
+}
+
+function renderWaveform() {
+  const canvas = dom.waveformCanvas;
+  const context = canvas.getContext("2d");
+  const devicePixelRatio = window.devicePixelRatio || 1;
+  const width = Math.max(320, Math.floor(canvas.clientWidth * devicePixelRatio));
+  const height = Math.max(180, Math.floor(canvas.clientHeight * devicePixelRatio));
+
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  context.clearRect(0, 0, width, height);
+
+  const background = context.createLinearGradient(0, 0, 0, height);
+  background.addColorStop(0, "rgba(7, 16, 34, 0.98)");
+  background.addColorStop(1, "rgba(3, 8, 20, 1)");
+  context.fillStyle = background;
+  context.fillRect(0, 0, width, height);
+
+  context.strokeStyle = "rgba(255, 255, 255, 0.06)";
+  context.lineWidth = 1 * devicePixelRatio;
+  context.beginPath();
+  context.moveTo(0, height / 2);
+  context.lineTo(width, height / 2);
+  context.stroke();
+
+  if (!state.analysis.ready || state.analysis.waveformBins.length === 0) {
+    context.fillStyle = "rgba(159, 184, 211, 0.92)";
+    context.font = `${14 * devicePixelRatio}px Trebuchet MS`;
+    context.textAlign = "center";
+    context.fillText("Waveform preview appears here after decodeAudioData analysis.", width / 2, height / 2);
+    return;
+  }
+
+  const { waveformBins, beatMarkers, duration } = state.analysis;
+  const centerY = height / 2;
+  const amplitudeHeight = height * 0.38;
+  const stepX = width / waveformBins.length;
+
+  context.strokeStyle = "rgba(255, 79, 216, 0.3)";
+  context.lineWidth = 1 * devicePixelRatio;
+  beatMarkers.forEach((time, index) => {
+    const x = (time / duration) * width;
+    context.beginPath();
+    context.moveTo(x, 0);
+    context.lineTo(x, height);
+    context.strokeStyle = index === 0 ? "rgba(255, 79, 216, 0.75)" : "rgba(255, 79, 216, 0.24)";
+    context.stroke();
+  });
+
+  context.fillStyle = "rgba(115, 241, 255, 0.92)";
+  waveformBins.forEach((value, index) => {
+    const x = index * stepX;
+    const barHeight = Math.max(2 * devicePixelRatio, value * amplitudeHeight);
+    context.fillRect(x, centerY - barHeight, Math.max(1, stepX - 1), barHeight * 2);
+  });
 }
 
 function waitForAudioLoad() {
@@ -575,6 +1045,7 @@ function setDemoSource(message) {
   audioElement.load();
   updateTrackUI();
   dom.audioStatus.textContent = message;
+  setAnalysisUnavailable(DEFAULT_ANALYSIS_STATUS);
 }
 
 function clearObjectAudioUrl() {

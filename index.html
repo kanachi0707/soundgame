@@ -77,6 +77,40 @@
       </label>
     </section>
 
+    <section class="analysis-panel" aria-label="Audio analysis">
+      <div class="analysis-header">
+        <div>
+          <p class="eyebrow">ANALYSIS</p>
+          <h2>Waveform Draft</h2>
+        </div>
+        <p class="analysis-status" id="analysisStatus">Load a track to analyze its waveform and beat grid.</p>
+      </div>
+      <div class="analysis-grid">
+        <article class="stat-card">
+          <span class="stat-label">Estimated BPM</span>
+          <strong class="stat-value" id="bpmValue">--</strong>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Beat Interval</span>
+          <strong class="stat-value" id="beatIntervalValue">--</strong>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Beat Markers</span>
+          <strong class="stat-value" id="beatCountValue">--</strong>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">Draft Seeds</span>
+          <strong class="stat-value" id="draftSeedCountValue">--</strong>
+        </article>
+      </div>
+      <div class="waveform-shell">
+        <canvas id="waveformCanvas" class="waveform-canvas" aria-label="Waveform preview"></canvas>
+      </div>
+      <p class="analysis-note">
+        Beat markers are stored as an editable draft structure so they can later be turned into <code>notes.json</code> instead of forcing a fully automatic chart.
+      </p>
+    </section>
+
     <section class="result-panel hidden" id="resultPanel" aria-live="polite">
       <div class="result-header">
         <p class="eyebrow">RESULT</p>
@@ -114,7 +148,7 @@
       </div>
     </section>
 
-    <p class="version-note">Ver.0.01 : 2026.03.18 Updated footer and default audio</p>
+    <p class="version-note">Ver.0.01 : 2026.03.18 Updated waveform analysis and beat draft</p>
     <footer class="page-footer">
       <p>kanachi rhythm game</p>
       <p>Created with AI</p>
