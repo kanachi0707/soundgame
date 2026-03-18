@@ -274,6 +274,10 @@ function updateTrackUI() {
 
 function resetSession() {
   cancelAnimationFrame(state.frameId);
+  if (!audioElement.paused) {
+    audioElement.pause();
+  }
+  audioElement.currentTime = 0;
   state.score = 0;
   state.combo = 0;
   state.maxCombo = 0;
@@ -303,6 +307,7 @@ function resetSession() {
   dom.progressFill.style.width = "0%";
   dom.gameStateLabel.textContent = state.chartReady ? "READY" : "LOADING";
   dom.resultPanel.classList.add("hidden");
+  dom.startButton.disabled = false;
   dom.retryButton.disabled = false;
 }
 
