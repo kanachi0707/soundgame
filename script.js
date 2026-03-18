@@ -14,6 +14,30 @@ const LANE_BY_BAND = {
   mid: 0,
   high: 2
 };
+const DEFAULT_TRACK_PRESETS = {
+  "notes-json": {
+    label: "notes.json",
+    mode: "base"
+  },
+  groove: {
+    label: "Groove Lane",
+    mode: "generated",
+    density: 2,
+    pattern: "snake"
+  },
+  pulse: {
+    label: "Center Pulse",
+    mode: "generated",
+    density: 1,
+    pattern: "center-heavy"
+  },
+  spark: {
+    label: "Spark Rush",
+    mode: "generated",
+    density: 4,
+    pattern: "stairs"
+  }
+};
 const SCORE_VALUES = {
   Perfect: 1000,
   Good: 600,
@@ -75,6 +99,8 @@ const dom = {
   beatCountValue: document.getElementById("beatCountValue"),
   draftSeedCountValue: document.getElementById("draftSeedCountValue"),
   waveformCanvas: document.getElementById("waveformCanvas"),
+  presetSelect: document.getElementById("presetSelect"),
+  applyPresetButton: document.getElementById("applyPresetButton"),
   densitySelect: document.getElementById("densitySelect"),
   patternSelect: document.getElementById("patternSelect"),
   generateDraftButton: document.getElementById("generateDraftButton"),
@@ -107,7 +133,8 @@ const state = {
   baseChartNotes: [],
   baseChartLabel: "notes.json",
   activeChartLabel: "notes.json",
-  draftGenerated: false
+  draftGenerated: false,
+  defaultPresetMode: false
 };
 
 const audioElement = new Audio();
@@ -124,6 +151,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   await loadBundledAudio();
   updateTrackUI();
   resetSession();
+  updatePresetAvailability();
   renderWaveform();
 });
 
@@ -136,6 +164,7 @@ function bindEvents() {
   });
 
   dom.audioFileInput.addEventListener("change", handleAudioSelection);
+  dom.applyPresetButton.addEventListener("click", applyPresetSelection);
   dom.generateDraftButton.addEventListener("click", handleDraftGeneration);
   dom.restoreChartButton.addEventListener("click", restoreBundledChart);
   window.addEventListener("resize", scheduleWaveformRender);
@@ -596,37 +625,17 @@ function handleDraftGeneration() {
 
   const density = Number(dom.densitySelect.value) || 2;
   const pattern = dom.patternSelect.value || "snake";
-  const generatedNotes = generateDraftNotes(state.analysis, density, pattern);
-
-  if (generatedNotes.length === 0) {
-    updateDraftStatus("No draft notes could be generated from the current beat markers.");
-    return;
-  }
-
-  state.analysis.draftChart.notes = generatedNotes.map((note, index) => ({
-    id: index,
-    time: note.time,
-    lane: note.lane,
-    source: "generated-draft"
-  }));
-  state.analysis.draftChart.metadata.density = density;
-  state.analysis.draftChart.metadata.pattern = pattern;
-  state.analysis.draftChart.metadata.noteCount = generatedNotes.length;
-  updateAnalysisUI();
-
-  applyPlayableChart(
-    generatedNotes,
-    `Draft ${pattern} ${density}x`,
-    `Draft chart loaded with ${generatedNotes.length} notes. Press START to test it.`
-  );
-  state.draftGenerated = true;
-  window.kanachiDraftChart = cloneDraftChart(state.analysis.draftChart);
+  applyGeneratedDraft(density, pattern, `Draft ${pattern} ${density}x`);
 }
 
 function restoreBundledChart() {
   if (state.baseChartNotes.length === 0) {
     updateDraftStatus("There is no original chart to restore yet.");
     return;
+  }
+
+  if (state.defaultPresetMode) {
+    dom.presetSelect.value = "notes-json";
   }
 
   applyPlayableChart(
@@ -639,14 +648,68 @@ function restoreBundledChart() {
   state.draftGenerated = false;
 }
 
+function applyPresetSelection() {
+  if (!state.defaultPresetMode) {
+    updateDraftStatus("Preset charts are only available for the bundled SUPER STAR track.");
+    return;
+  }
+
+  const preset = DEFAULT_TRACK_PRESETS[dom.presetSelect.value];
+  if (!preset) {
+    updateDraftStatus("This preset is not available.");
+    return;
+  }
+
+  if (preset.mode === "base") {
+    restoreBundledChart();
+    return;
+  }
+
+  dom.densitySelect.value = String(preset.density);
+  dom.patternSelect.value = preset.pattern;
+  applyGeneratedDraft(preset.density, preset.pattern, preset.label);
+}
+
+function applyGeneratedDraft(density, pattern, label) {
+  const generatedNotes = generateDraftNotes(state.analysis, density, pattern);
+
+  if (generatedNotes.length === 0) {
+    updateDraftStatus("No draft notes could be generated from the current beat markers.");
+    return;
+  }
+
+  state.analysis.draftChart.notes = generatedNotes.map((note, index) => ({
+    id: index,
+    time: note.time,
+    lane: note.lane,
+    band: note.band || "",
+    source: "generated-draft"
+  }));
+  state.analysis.draftChart.metadata.density = density;
+  state.analysis.draftChart.metadata.pattern = pattern;
+  state.analysis.draftChart.metadata.noteCount = generatedNotes.length;
+  updateAnalysisUI();
+
+  applyPlayableChart(
+    generatedNotes,
+    label,
+    `Draft chart loaded with ${generatedNotes.length} notes. Press START to test it.`
+  );
+  state.draftGenerated = true;
+  window.kanachiDraftChart = cloneDraftChart(state.analysis.draftChart);
+}
+
 async function loadBundledAudio() {
   clearObjectAudioUrl();
   state.useCustomAudio = true;
   state.audioReady = false;
   state.trackName = DEFAULT_AUDIO_TRACK_NAME;
+  state.defaultPresetMode = true;
+  dom.presetSelect.value = "notes-json";
   audioElement.src = DEFAULT_AUDIO_FILE;
   audioElement.load();
   updateTrackUI();
+  updatePresetAvailability();
   dom.audioStatus.textContent = `Loading default track: ${DEFAULT_AUDIO_FILENAME}`;
 
   const requestId = ++state.analysisRequestId;
@@ -680,9 +743,11 @@ async function loadSelectedAudio(file) {
   state.useCustomAudio = true;
   state.audioReady = false;
   state.trackName = file.name.replace(/\.[^.]+$/, "") || DEMO_TRACK_NAME;
+  state.defaultPresetMode = false;
   audioElement.src = state.audioUrl;
   audioElement.load();
   updateTrackUI();
+  updatePresetAvailability();
   dom.audioStatus.textContent = `Loading: ${file.name}`;
 
   const requestId = ++state.analysisRequestId;
@@ -1412,6 +1477,12 @@ function updateDraftStatus(message) {
   dom.draftStatus.textContent = message;
 }
 
+function updatePresetAvailability() {
+  const enabled = state.defaultPresetMode;
+  dom.presetSelect.disabled = !enabled;
+  dom.applyPresetButton.disabled = !enabled;
+}
+
 function spawnHitEffect(lane, result) {
   const burst = document.createElement("div");
   burst.className = `hit-burst result-${result.toLowerCase()}`;
@@ -1561,9 +1632,12 @@ function setDemoSource(message) {
   state.useCustomAudio = false;
   state.audioReady = false;
   state.trackName = DEMO_TRACK_NAME;
+  state.defaultPresetMode = false;
+  dom.presetSelect.value = "notes-json";
   audioElement.removeAttribute("src");
   audioElement.load();
   updateTrackUI();
+  updatePresetAvailability();
   dom.audioStatus.textContent = message;
   setAnalysisUnavailable(DEFAULT_ANALYSIS_STATUS);
 }

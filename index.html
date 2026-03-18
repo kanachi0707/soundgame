@@ -107,6 +107,18 @@
       <div class="waveform-shell">
         <canvas id="waveformCanvas" class="waveform-canvas" aria-label="Waveform preview"></canvas>
       </div>
+      <div class="preset-controls">
+        <label class="draft-field" for="presetSelect">
+          <span>SUPER STAR Preset</span>
+          <select id="presetSelect">
+            <option value="notes-json" selected>notes.json</option>
+            <option value="groove">Groove Lane</option>
+            <option value="pulse">Center Pulse</option>
+            <option value="spark">Spark Rush</option>
+          </select>
+        </label>
+        <button class="action-button secondary-button" id="applyPresetButton" type="button">APPLY PRESET</button>
+      </div>
       <div class="draft-controls">
         <label class="draft-field" for="densitySelect">
           <span>Density</span>
@@ -172,7 +184,7 @@
       </div>
     </section>
 
-    <p class="version-note">Ver.0.01 : 2026.03.18 Updated rhythm lanes and hit effects</p>
+    <p class="version-note">Ver.0.02 : 2026.03.18 Updated SUPER STAR chart presets</p>
     <footer class="page-footer">
       <p>kanachi rhythm game</p>
       <p>Created with AI</p>
