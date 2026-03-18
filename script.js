@@ -134,7 +134,8 @@ const state = {
   baseChartLabel: "notes.json",
   activeChartLabel: "notes.json",
   draftGenerated: false,
-  defaultPresetMode: false
+  defaultPresetMode: false,
+  activePresetKey: "notes-json"
 };
 
 const audioElement = new Audio();
@@ -164,6 +165,11 @@ function bindEvents() {
   });
 
   dom.audioFileInput.addEventListener("change", handleAudioSelection);
+  dom.presetSelect.addEventListener("change", () => {
+    if (state.defaultPresetMode) {
+      applyPresetSelection();
+    }
+  });
   dom.applyPresetButton.addEventListener("click", applyPresetSelection);
   dom.generateDraftButton.addEventListener("click", handleDraftGeneration);
   dom.restoreChartButton.addEventListener("click", restoreBundledChart);
@@ -634,6 +640,7 @@ function restoreBundledChart() {
     return;
   }
 
+  state.activePresetKey = "notes-json";
   if (state.defaultPresetMode) {
     dom.presetSelect.value = "notes-json";
   }
@@ -660,17 +667,28 @@ function applyPresetSelection() {
     return;
   }
 
+  state.activePresetKey = dom.presetSelect.value;
   if (preset.mode === "base") {
     restoreBundledChart();
     return;
   }
 
+  if (!state.analysis.ready) {
+    updateDraftStatus("SUPER STAR is still being analyzed. Please wait a moment, then try the preset again.");
+    return;
+  }
+
   dom.densitySelect.value = String(preset.density);
   dom.patternSelect.value = preset.pattern;
-  applyGeneratedDraft(preset.density, preset.pattern, preset.label);
+  applyGeneratedDraft(
+    preset.density,
+    preset.pattern,
+    preset.label,
+    `Preset ${preset.label} loaded. Press START to test it.`
+  );
 }
 
-function applyGeneratedDraft(density, pattern, label) {
+function applyGeneratedDraft(density, pattern, label, message = "") {
   const generatedNotes = generateDraftNotes(state.analysis, density, pattern);
 
   if (generatedNotes.length === 0) {
@@ -693,7 +711,7 @@ function applyGeneratedDraft(density, pattern, label) {
   applyPlayableChart(
     generatedNotes,
     label,
-    `Draft chart loaded with ${generatedNotes.length} notes. Press START to test it.`
+    message || `Draft chart loaded with ${generatedNotes.length} notes. Press START to test it.`
   );
   state.draftGenerated = true;
   window.kanachiDraftChart = cloneDraftChart(state.analysis.draftChart);
@@ -705,6 +723,7 @@ async function loadBundledAudio() {
   state.audioReady = false;
   state.trackName = DEFAULT_AUDIO_TRACK_NAME;
   state.defaultPresetMode = true;
+  state.activePresetKey = "notes-json";
   dom.presetSelect.value = "notes-json";
   audioElement.src = DEFAULT_AUDIO_FILE;
   audioElement.load();
@@ -744,6 +763,7 @@ async function loadSelectedAudio(file) {
   state.audioReady = false;
   state.trackName = file.name.replace(/\.[^.]+$/, "") || DEMO_TRACK_NAME;
   state.defaultPresetMode = false;
+  state.activePresetKey = "notes-json";
   audioElement.src = state.audioUrl;
   audioElement.load();
   updateTrackUI();
@@ -1633,6 +1653,7 @@ function setDemoSource(message) {
   state.audioReady = false;
   state.trackName = DEMO_TRACK_NAME;
   state.defaultPresetMode = false;
+  state.activePresetKey = "notes-json";
   dom.presetSelect.value = "notes-json";
   audioElement.removeAttribute("src");
   audioElement.load();

@@ -36,7 +36,7 @@ kanachi-rhythm-game/
 3. PCは `A / S / D`、スマホは画面下の各レーンをタップ
 4. `RETRY` で同じ設定のまま再挑戦
 5. 解析パネルの `GENERATE DRAFT` で仮譜面を生成すると、そのままプレイできます
-6. デフォルト曲 `SUPER STAR` ではプリセット譜面を選んで `APPLY PRESET` できます
+6. デフォルト曲 `SUPER STAR` ではプリセット譜面を選んで切り替えできます。必要なら `APPLY PRESET` でも再適用できます
 
 判定の目安:
 
