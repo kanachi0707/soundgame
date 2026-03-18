@@ -9,6 +9,11 @@ const DEFAULT_AUDIO_TRACK_NAME = "SUPER STAR";
 const DEFAULT_STATUS = "You can play the demo chart without audio.";
 const DEFAULT_ANALYSIS_STATUS = "Load a track to analyze its waveform and beat grid.";
 const HIT_LINE_PERCENT = 84;
+const LANE_BY_BAND = {
+  low: 1,
+  mid: 0,
+  high: 2
+};
 const SCORE_VALUES = {
   Perfect: 1000,
   Good: 600,
@@ -50,6 +55,7 @@ const dom = {
   bestScoreValue: document.getElementById("bestScoreValue"),
   judgementText: document.getElementById("judgementText"),
   noteLayer: document.getElementById("noteLayer"),
+  effectLayer: document.getElementById("effectLayer"),
   startButton: document.getElementById("startButton"),
   retryButton: document.getElementById("retryButton"),
   audioFileInput: document.getElementById("audioFileInput"),
@@ -110,6 +116,7 @@ audioElement.preload = "auto";
 let demoAudioContext = null;
 let analysisAudioContext = null;
 let waveformRenderQueued = false;
+let hitSoundContext = null;
 
 document.addEventListener("DOMContentLoaded", async () => {
   bindEvents();
@@ -235,6 +242,8 @@ function sanitizeNotes(noteData) {
     .map((note) => ({
       time: Math.max(0, Number(note.time)),
       lane: note.lane,
+      band: note.band || "",
+      accent: Boolean(note.accent),
       judged: false,
       result: ""
     }));
@@ -244,6 +253,8 @@ function clonePlayableNotes(noteData) {
   return noteData.map((note) => ({
     time: note.time,
     lane: note.lane,
+    band: note.band || "",
+    accent: Boolean(note.accent),
     judged: false,
     result: ""
   }));
@@ -254,6 +265,9 @@ function buildNotes() {
   state.noteElements = state.notes.map((note) => {
     const element = document.createElement("div");
     element.className = "note";
+    if (note.band) {
+      element.classList.add(`band-${note.band}`);
+    }
     element.style.setProperty("--lane", String(note.lane));
     dom.noteLayer.appendChild(element);
     return element;
@@ -301,6 +315,8 @@ function resetSession() {
     element.style.top = "0%";
     element.style.transform = "translateY(-50%)";
   });
+
+  dom.effectLayer.innerHTML = "";
 
   dom.scoreValue.textContent = "0";
   dom.comboValue.textContent = "0";
@@ -458,6 +474,10 @@ function registerJudgement(note, element, result) {
   note.result = result;
   element.classList.add(result === "Miss" ? "missed" : "hit");
   element.style.opacity = "0";
+  spawnHitEffect(note.lane, result);
+  if (result !== "Miss") {
+    playHitSound(result, note.lane, note.band);
+  }
 
   state.counts[result] += 1;
   state.score += SCORE_VALUES[result];
@@ -891,6 +911,7 @@ function buildRhythmPeaks(onset, bandEnvelopes) {
     const midStrength = getPeakStrengthAtTime(midPeaks, peak.time, 0.07);
     const highStrength = getPeakStrengthAtTime(highPeaks, peak.time, 0.06);
     const dominantBand = chooseDominantBand(lowStrength, midStrength, highStrength);
+    const secondaryBand = chooseSecondaryBand(lowStrength, midStrength, highStrength, dominantBand);
 
     allPeaks.push({
       time: peak.time,
@@ -898,7 +919,8 @@ function buildRhythmPeaks(onset, bandEnvelopes) {
       lowStrength,
       midStrength,
       highStrength,
-      dominantBand
+      dominantBand,
+      secondaryBand
     });
   }
 
@@ -924,6 +946,18 @@ function chooseDominantBand(lowStrength, midStrength, highStrength) {
     return "high";
   }
   return "mid";
+}
+
+function chooseSecondaryBand(lowStrength, midStrength, highStrength, dominantBand) {
+  const rankedBands = [
+    { band: "low", strength: lowStrength },
+    { band: "mid", strength: midStrength },
+    { band: "high", strength: highStrength }
+  ]
+    .filter((entry) => entry.band !== dominantBand)
+    .sort((left, right) => right.strength - left.strength);
+
+  return rankedBands[0] ? rankedBands[0].band : dominantBand;
 }
 
 function buildEnergySections(onset, duration) {
@@ -1128,7 +1162,8 @@ function buildDraftChart(trackName, duration, bpmResult, beatMarkers, rhythmPeak
       id: index,
       time: Number(peak.time.toFixed(3)),
       strength: Number(peak.strength.toFixed(5)),
-      band: peak.dominantBand
+      band: peak.dominantBand,
+      secondaryBand: peak.secondaryBand
     })),
     sections,
     notes: []
@@ -1159,11 +1194,24 @@ function generateDraftNotes(analysis, density, pattern) {
 
     const resolvedLane = chooseDraftLane(step, pattern, nearestPeak, previousLane, section);
     previousLane = resolvedLane;
+    const primaryBand = nearestPeak ? nearestPeak.dominantBand : inferBandFromLane(resolvedLane);
 
     notes.push({
       time,
-      lane: resolvedLane
+      lane: resolvedLane,
+      band: primaryBand,
+      accent: Boolean(section && section.label === "peak")
     });
+
+    const companionBand = chooseCompanionBand(nearestPeak, section, resolvedLane);
+    if (companionBand) {
+      notes.push({
+        time,
+        lane: LANE_BY_BAND[companionBand],
+        band: companionBand,
+        accent: true
+      });
+    }
   }
 
   return collapseDenseNotes(notes);
@@ -1195,46 +1243,94 @@ function shouldPlaceDraftNote(step, subdivisions, nearestPeak, section) {
 }
 
 function chooseDraftLane(step, pattern, nearestPeak, previousLane, section) {
-  const bandLane = mapBandToLane(nearestPeak ? nearestPeak.dominantBand : "mid");
+  const dominantBand = nearestPeak ? nearestPeak.dominantBand : "mid";
+  const bandLane = mapBandToLane(dominantBand);
 
   if (pattern === "center-heavy") {
     const centerHeavy = [1, 0, 1, 2];
-    return resolveLane(centerHeavy[step % centerHeavy.length], bandLane, previousLane, section);
+    return resolveLane(centerHeavy[step % centerHeavy.length], bandLane, dominantBand, previousLane, section);
   }
 
   if (pattern === "stairs") {
     const stairPattern = [0, 1, 2, 2, 1, 0];
-    return resolveLane(stairPattern[step % stairPattern.length], bandLane, previousLane, section);
+    return resolveLane(stairPattern[step % stairPattern.length], bandLane, dominantBand, previousLane, section);
   }
 
   const snakePattern = [0, 1, 2, 1];
-  return resolveLane(snakePattern[step % snakePattern.length], bandLane, previousLane, section);
+  return resolveLane(snakePattern[step % snakePattern.length], bandLane, dominantBand, previousLane, section);
 }
 
 function mapBandToLane(band) {
-  if (band === "low") {
-    return 1;
-  }
-  if (band === "high") {
-    return 2;
-  }
-  return 0;
+  return LANE_BY_BAND[band] ?? LANE_BY_BAND.mid;
 }
 
-function resolveLane(patternLane, bandLane, previousLane, section) {
-  let lane = patternLane;
+function resolveLane(patternLane, bandLane, dominantBand, previousLane, section) {
+  let lane = dominantBand === "low" ? 1 : bandLane;
 
-  if (bandLane === 1) {
-    lane = section && section.label === "peak" ? 1 : patternLane;
-  } else if (bandLane !== patternLane) {
-    lane = (patternLane + bandLane) % 3;
+  if (dominantBand === "mid" && section && section.label === "calm") {
+    lane = patternLane === 2 ? 0 : patternLane;
+  }
+
+  if (dominantBand === "high" && section && section.label !== "peak" && patternLane === 0) {
+    lane = 2;
+  }
+
+  if (dominantBand === "mid" && section && section.label === "peak" && patternLane === 2) {
+    lane = 0;
   }
 
   if (lane === previousLane) {
-    lane = (lane + 1 + (section && section.label === "calm" ? 1 : 0)) % 3;
+    lane = rotateLaneForVariation(lane, dominantBand, section);
   }
 
   return lane;
+}
+
+function rotateLaneForVariation(lane, dominantBand, section) {
+  if (dominantBand === "low") {
+    return section && section.label === "peak" ? 0 : 2;
+  }
+  if (dominantBand === "high") {
+    return lane === 2 ? 1 : 2;
+  }
+  return lane === 0 ? 1 : 0;
+}
+
+function chooseCompanionBand(nearestPeak, section, primaryLane) {
+  if (!nearestPeak || !section || section.label === "calm") {
+    return "";
+  }
+
+  const companionCandidates = [
+    { band: "low", strength: nearestPeak.lowStrength },
+    { band: "mid", strength: nearestPeak.midStrength },
+    { band: "high", strength: nearestPeak.highStrength }
+  ]
+    .filter((entry) => entry.band !== nearestPeak.dominantBand)
+    .sort((left, right) => right.strength - left.strength);
+
+  const best = companionCandidates[0];
+  if (!best) {
+    return "";
+  }
+
+  const threshold = section.label === "peak" ? 0.0028 : 0.0042;
+  const candidateLane = mapBandToLane(best.band);
+  if (best.strength < threshold || candidateLane === primaryLane) {
+    return "";
+  }
+
+  return best.band;
+}
+
+function inferBandFromLane(lane) {
+  if (lane === 1) {
+    return "low";
+  }
+  if (lane === 2) {
+    return "high";
+  }
+  return "mid";
 }
 
 function findNearestRhythmPeak(peaks, time, tolerance) {
@@ -1263,14 +1359,15 @@ function getSectionAtTime(sections, time) {
 
 function collapseDenseNotes(notes) {
   const collapsed = [];
-  let previous = null;
+  const occupied = new Set();
 
   for (const note of notes) {
-    if (previous && Math.abs(note.time - previous.time) < 0.08 && note.lane === previous.lane) {
+    const key = `${note.time.toFixed(3)}:${note.lane}`;
+    if (occupied.has(key)) {
       continue;
     }
     collapsed.push(note);
-    previous = note;
+    occupied.add(key);
   }
 
   return collapsed;
@@ -1313,6 +1410,59 @@ function updateAnalysisUI() {
 
 function updateDraftStatus(message) {
   dom.draftStatus.textContent = message;
+}
+
+function spawnHitEffect(lane, result) {
+  const burst = document.createElement("div");
+  burst.className = `hit-burst result-${result.toLowerCase()}`;
+  burst.style.setProperty("--lane", String(lane));
+  dom.effectLayer.appendChild(burst);
+  burst.addEventListener("animationend", () => {
+    burst.remove();
+  }, { once: true });
+}
+
+async function playHitSound(result, lane, band) {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) {
+    return;
+  }
+
+  hitSoundContext = hitSoundContext || new AudioContextClass();
+  if (hitSoundContext.state === "suspended") {
+    try {
+      await hitSoundContext.resume();
+    } catch (error) {
+      return;
+    }
+  }
+
+  const now = hitSoundContext.currentTime;
+  const oscillator = hitSoundContext.createOscillator();
+  const gainNode = hitSoundContext.createGain();
+  const filterNode = hitSoundContext.createBiquadFilter();
+
+  const baseFrequencyByBand = {
+    low: [180, 220, 260],
+    mid: [360, 410, 460],
+    high: [620, 700, 780]
+  };
+  const selectedBand = band || inferBandFromLane(lane);
+  const frequencies = baseFrequencyByBand[selectedBand] || baseFrequencyByBand.mid;
+
+  oscillator.type = result === "Perfect" ? "triangle" : "sine";
+  oscillator.frequency.setValueAtTime(frequencies[lane], now);
+  filterNode.type = selectedBand === "low" ? "lowpass" : selectedBand === "high" ? "highpass" : "bandpass";
+  filterNode.frequency.setValueAtTime(selectedBand === "low" ? 620 : selectedBand === "high" ? 1500 : 980, now);
+
+  const peakGain = result === "Perfect" ? 0.075 : 0.05;
+  gainNode.gain.setValueAtTime(0.0001, now);
+  gainNode.gain.exponentialRampToValueAtTime(peakGain, now + 0.01);
+  gainNode.gain.exponentialRampToValueAtTime(0.0001, now + 0.11);
+
+  oscillator.connect(filterNode).connect(gainNode).connect(hitSoundContext.destination);
+  oscillator.start(now);
+  oscillator.stop(now + 0.12);
 }
 
 function scheduleWaveformRender() {

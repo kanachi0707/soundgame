@@ -240,6 +240,12 @@ h1 {
   inset: 0;
 }
 
+.effect-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .note {
   position: absolute;
   top: 0;
@@ -261,9 +267,77 @@ h1 {
   box-shadow: 0 0 22px rgba(115, 241, 255, 0.36);
 }
 
+.note.band-low::before {
+  background: linear-gradient(90deg, rgba(255, 195, 96, 0.95), rgba(255, 115, 115, 0.82));
+  box-shadow: 0 0 22px rgba(255, 180, 92, 0.34);
+}
+
+.note.band-mid::before {
+  background: linear-gradient(90deg, rgba(115, 241, 255, 0.92), rgba(104, 164, 255, 0.84));
+}
+
+.note.band-high::before {
+  background: linear-gradient(90deg, rgba(255, 121, 220, 0.92), rgba(187, 120, 255, 0.84));
+  box-shadow: 0 0 22px rgba(236, 126, 255, 0.34);
+}
+
 .note.hit,
 .note.missed {
   opacity: 0 !important;
+}
+
+.hit-burst {
+  position: absolute;
+  top: var(--hit-line-position);
+  left: calc(var(--lane) * 33.3333%);
+  width: 33.3333%;
+  height: 86px;
+  transform: translateY(-50%);
+  opacity: 0;
+  animation: hitBurst 320ms ease-out forwards;
+}
+
+.hit-burst::before,
+.hit-burst::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+.hit-burst::before {
+  width: 74%;
+  height: 16px;
+  border-radius: 999px;
+  background: rgba(115, 241, 255, 0.85);
+  box-shadow: 0 0 26px rgba(115, 241, 255, 0.4);
+}
+
+.hit-burst::after {
+  width: 18px;
+  height: 68px;
+  border-radius: 999px;
+  background: rgba(255, 79, 216, 0.78);
+  box-shadow: 0 0 22px rgba(255, 79, 216, 0.35);
+}
+
+.hit-burst.result-good::before {
+  background: rgba(255, 204, 115, 0.84);
+  box-shadow: 0 0 24px rgba(255, 204, 115, 0.34);
+}
+
+.hit-burst.result-good::after {
+  background: rgba(255, 150, 95, 0.78);
+}
+
+.hit-burst.result-miss::before {
+  background: rgba(255, 110, 110, 0.66);
+  box-shadow: 0 0 18px rgba(255, 110, 110, 0.28);
+}
+
+.hit-burst.result-miss::after {
+  background: rgba(255, 110, 110, 0.34);
 }
 
 .hit-line {
@@ -517,6 +591,19 @@ h1 {
 
 .page-footer a:hover {
   text-decoration: underline;
+}
+
+@keyframes hitBurst {
+  0% {
+    opacity: 0.95;
+    transform: translateY(-50%) scale(0.4);
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-50%) scale(1.18);
+    filter: blur(5px);
+  }
 }
 
 @media (max-width: 860px) {

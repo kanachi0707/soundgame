@@ -14,6 +14,7 @@ GitHub Pages でそのまま公開できる、HTML / CSS / JavaScript だけで�
 - GitHub Pages で相対パスのまま動作
 - Web Audio API の `decodeAudioData` で mp3 / wav を解析
 - 波形キャンバス、簡易BPM推定、仮ビートマーカーを表示
+- ヒット時の視覚エフェクトと、素材なしで鳴らせる簡易ヒットSEを搭載
 
 ## ファイル構成
 
